@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>全球資產監控儀表板</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=JetBrains+Mono&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Noto Sans TC', sans-serif; background-color: #0f172a; color: #f8fafc; }
+        .glass-card { background: rgba(30, 41, 59, 0.72); backdrop-filter: blur(14px); border: 1px solid rgba(255, 255, 255, 0.1); }
+        .log-container { font-family: 'JetBrains Mono', monospace; background-color: #020617; border: 1px solid #1e293b; color: #94a3b8; font-size: 11px; }
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 10px; }
+        .modal-bg { background: rgba(2, 6, 23, 0.85); backdrop-filter: blur(10px); }
+        .font-mono-data { font-family: 'JetBrains Mono', monospace; }
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            20%, 60% { transform: translateX(-6px); }
+            40%, 80% { transform: translateX(6px); }
+        }
+        .shake { animation: shake 0.35s ease-in-out; }
+    </style>
+</head>
+<body class="min-h-screen p-4 md:p-8">
+
+    <!-- Login Overlay -->
+    <div id="login-overlay" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0f172a]">
+        <div id="login-card" class="glass-card w-full max-w-md p-8 rounded-3xl shadow-2xl border border-white/10 space-y-6">
+            <div class="text-center space-y-2">
+                <div class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-br from-blue-500/20 to-emerald-500/20 border border-white/10 text-2xl">
+                    🔒
+                </div>
+                <h1 class="text-2xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-400 via-indigo-400 to-emerald-400">
+                    全球資產監控儀表板
+                </h1>
+                <p class="text-slate-400 text-xs">請輸入帳號密碼以透過 GAS 驗證並載入資產</p>
+            </div>
+
+            <form id="login-form" class="space-y-4">
+                <div>
+                    <label class="block text-xs font-bold text-slate-300 mb-1.5">帳號</label>
+                    <input type="text" id="login-user" autocomplete="username" required
+                        placeholder="請輸入帳號"
+                        class="w-full bg-slate-950/80 border border-white/10 rounded-xl px-4 py-3 text-sm text-white outline-none focus:ring-2 ring-blue-500 transition">
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-slate-300 mb-1.5">密碼</label>
+                    <div class="relative">
+                        <input type="password" id="login-pass" autocomplete="current-password" required
+                            placeholder="請輸入密碼"
+                            class="w-full bg-slate-950/80 border border-white/10 rounded-xl px-4 py-3 pr-12 text-sm text-white outline-none focus:ring-2 ring-blue-500 transition">
+                        <button type="button" id="toggle-pass-btn"
+                            class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs px-1.5 py-1">
+                            顯示
+                        </button>
+                    </div>
+                </div>
+
+                <div id="login-error" class="hidden text-xs text-red-400 bg-red-500/10 border border-red-500/30 rounded-xl px-3 py-2.5"></div>
+
+                <button type="submit" id="login-submit-btn"
+                    class="w-full py-3 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 rounded-xl font-bold text-sm shadow-lg transition flex items-center justify-center gap-2">
+                    <span>登入並載入資料</span>
+                </button>
+            </form>
+
+            <div class="pt-3 border-t border-white/5 flex items-center justify-between text-[11px] text-slate-400">
+                <span id="gas-status-dot">● 尚未設定 GAS 網址</span>
+                <button type="button" onclick="toggleModal('settings-modal')" class="text-blue-400 hover:text-blue-300 font-bold underline">
+                    ⚙️ 設定 GAS 網址
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Main Dashboard (Hidden until authenticated) -->
+    <div id="dashboard-app" class="max-w-7xl mx-auto space-y-8 hidden">
+        <!-- Header -->
+        <header class="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-6">
+            <div>
+                <h1 class="text-3xl md:text-4xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-400 via-indigo-400 to-emerald-400 tracking-tight">
+                    全球資產監控儀表板
+                </h1>
+                <p class="text-slate-400 text-xs md:text-sm mt-2 font-medium flex flex-wrap gap-2">
+                    <span class="text-emerald-400">● GAS 驗證直連</span>
+                    <span class="text-slate-600">|</span>
+                    <span id="session-user-label" class="text-blue-400">● 已登入</span>
+                    <span class="text-slate-600">|</span>
+                    <span id="last-sync-label" class="text-slate-400">尚未同步</span>
+                </p>
+            </div>
+            <div class="flex flex-wrap justify-end gap-2.5 w-full xl:w-auto">
+                <button onclick="toggleModal('settings-modal')" class="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs font-bold border border-white/5 transition-all shadow-lg flex items-center gap-1.5">
+                    <span>⚙️</span> 連線設定
+                </button>
+                <button onclick="syncFromGAS()" id="reload-btn" class="px-4 py-2 bg-blue-600 hover:bg-blue-500 rounded-xl text-xs font-bold transition-all shadow-lg flex items-center gap-1.5">
+                    <span>⚡</span> 雲端同步
+                </button>
+                <button onclick="exportToCSV()" class="px-4 py-2 bg-slate-100 hover:bg-white text-slate-900 rounded-xl font-bold shadow-lg transition-all flex items-center gap-1.5 text-xs">
+                    <span>📤</span> 匯出
+                </button>
+                <button onclick="logout()" class="px-4 py-2 bg-red-600/80 hover:bg-red-500 text-white rounded-xl font-bold shadow-lg transition-all flex items-center gap-1.5 text-xs border border-red-500/30">
+                    <span>🚪</span> 登出
+                </button>
+            </div>
+        </header>
+
+        <!-- KPI Cards -->
+        <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+            <div class="glass-card p-5 rounded-3xl border-t-4 border-white shadow-xl">
+                <p class="text-slate-500 text-xs font-bold uppercase tracking-widest">總估值 (TWD)</p>
+                <h2 id="total-val" class="text-xl md:text-2xl font-bold mt-2 text-white">NT$ 0</h2>
+                <p id="total-pct" class="text-xs mt-1 font-medium text-slate-400">等待載入...</p>
+            </div>
+            <div class="glass-card p-5 rounded-3xl border-t-4 border-indigo-400 shadow-xl">
+                <p class="text-slate-500 text-xs font-bold uppercase tracking-widest">總原始成本 (TWD)</p>
+                <h2 id="total-cost" class="text-xl md:text-2xl font-bold mt-2 text-indigo-300">NT$ 0</h2>
+                <p id="total-profit-amt" class="text-xs mt-1 font-bold text-slate-400">NT$ 0</p>
+            </div>
+            <div class="glass-card p-5 rounded-3xl border-t-4 border-blue-500 shadow-xl">
+                <p class="text-slate-500 text-xs font-bold uppercase tracking-widest">台股 / 美股 ETF</p>
+                <h2 id="stock-val" class="text-xl md:text-2xl font-bold mt-2 text-blue-400">NT$ 0</h2>
+                <p id="stock-sub" class="text-xs mt-1 text-slate-400">台股 + 美股</p>
+            </div>
+            <div class="glass-card p-5 rounded-3xl border-t-4 border-emerald-500 shadow-xl">
+                <p class="text-slate-500 text-xs font-bold uppercase tracking-widest">共同基金市值</p>
+                <h2 id="fund-val" class="text-xl md:text-2xl font-bold mt-2 text-emerald-400">NT$ 0</h2>
+                <p id="fund-sub" class="text-xs mt-1 text-slate-400">0 檔基金</p>
+            </div>
+            <div class="glass-card p-5 rounded-3xl border-t-4 border-amber-500 shadow-xl">
+                <p class="text-slate-500 text-xs font-bold uppercase tracking-widest">總累積報酬率</p>
+                <h2 id="total-roi" class="text-xl md:text-2xl font-bold mt-2 text-amber-400">0.00%</h2>
+                <p id="data-health" class="text-xs mt-1 text-slate-400">完整度 —</p>
+            </div>
+        </section>
+
+        <!-- Charts -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+            <article class="glass-card p-6 md:p-8 rounded-3xl">
+                <h3 class="text-lg font-bold mb-6 flex items-center gap-2 text-slate-200">
+                    <div class="w-1.5 h-6 bg-blue-500 rounded-full"></div> 資產類別配置
+                </h3>
+                <div class="relative h-[250px] md:h-[280px] w-full"><canvas id="typeChart"></canvas></div>
+            </article>
+            <article class="glass-card p-6 md:p-8 rounded-3xl">
+                <h3 class="text-lg font-bold mb-6 flex items-center gap-2 text-slate-200">
+                    <div class="w-1.5 h-6 bg-emerald-500 rounded-full"></div> 核心持股 Top 5
+                </h3>
+                <div class="relative h-[250px] md:h-[280px] w-full"><canvas id="topChart"></canvas></div>
+            </article>
+        </div>
+
+        <!-- Log -->
+        <section class="glass-card rounded-3xl overflow-hidden">
+            <div class="px-4 py-2 bg-slate-800/50 border-b border-white/5 flex justify-between items-center text-[10px] font-bold uppercase tracking-tighter text-slate-400">
+                <span>System Log</span>
+                <button onclick="clearLog()" class="underline hover:text-white">Clear</button>
+            </div>
+            <div id="debug-log" class="log-container h-28 overflow-y-auto p-4 space-y-1">
+                <div class="text-blue-400">> 系統已就緒，透過 Google Apps Script 直連同步。</div>
+            </div>
+        </section>
+
+        <!-- Table -->
+        <section class="glass-card rounded-3xl overflow-hidden">
+            <div class="max-h-[650px] overflow-y-auto">
+                <table class="w-full text-left border-collapse text-sm">
+                    <thead class="sticky top-0 bg-slate-900/95 backdrop-blur z-10 text-[10px] font-bold text-slate-500 uppercase border-b border-white/5">
+                        <tr>
+                            <th class="p-4 whitespace-nowrap">項目 / 機構</th>
+                            <th class="p-4 whitespace-nowrap hidden md:table-cell">類別</th>
+                            <th class="p-4 whitespace-nowrap">持有數量</th>
+                            <th class="p-4 text-blue-400 whitespace-nowrap">原始成本 / 即時市價</th>
+                            <th class="p-4 text-right whitespace-nowrap">估計市值 (台幣)</th>
+                            <th class="p-4 text-right whitespace-nowrap">報酬率</th>
+                        </tr>
+                    </thead>
+                    <tbody id="asset-body" class="divide-y divide-white/5"></tbody>
+                </table>
+            </div>
+        </section>
+    </div>
+
+    <!-- Settings Modal (GAS URL only) -->
+    <div id="settings-modal" class="fixed inset-0 modal-bg flex items-center justify-center z-[100] hidden p-4">
+        <div class="glass-card w-full max-w-xl p-8 rounded-3xl m-4 border border-white/10 space-y-5">
+            <h3 class="text-2xl font-bold">⚙️ 連線設定</h3>
+            <div>
+                <label class="block text-xs font-bold text-slate-300 mb-2">Google Apps Script 網頁應用程式網址（結尾為 /exec）</label>
+                <input type="text" id="sheet-url-input" placeholder="https://script.google.com/macros/s/AKfycb.../exec"
+                    class="w-full bg-slate-950 border border-white/10 rounded-2xl p-3 text-xs outline-none focus:ring-2 ring-emerald-500 font-mono-data">
+            </div>
+            <p class="text-[11px] text-slate-400">🔒 此網址僅儲存於您目前的瀏覽器 localStorage，不會上傳到 GitHub。</p>
+            <div class="flex gap-3 pt-2">
+                <button onclick="saveSettings()" class="flex-grow py-3 bg-emerald-600 hover:bg-emerald-500 rounded-2xl font-bold text-sm">儲存設定</button>
+                <button onclick="clearSettings()" class="px-5 py-3 bg-red-900/50 hover:bg-red-800/70 text-red-200 rounded-2xl font-bold text-sm">清除</button>
+                <button onclick="toggleModal('settings-modal')" class="px-6 py-3 bg-slate-800 hover:bg-slate-700 rounded-2xl font-bold text-sm">取消</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const STORAGE_KEY_URL = 'GAS_WEBAPP_URL';
+        const SESSION_KEY_AUTH = 'DASHBOARD_SESSION_AUTH';
+
+        let assets = [];
+        let typeChart = null;
+        let topChart = null;
+
+        window.onload = () => {
+            const savedUrl = localStorage.getItem(STORAGE_KEY_URL) || '';
+            document.getElementById('sheet-url-input').value = savedUrl;
+            updateGasStatusDot(savedUrl);
+
+            // 密碼顯示 / 隱藏切換
+            document.getElementById('toggle-pass-btn').addEventListener('click', () => {
+                const input = document.getElementById('login-pass');
+                const btn = document.getElementById('toggle-pass-btn');
+                if (input.type === 'password') {
+                    input.type = 'text';
+                    btn.textContent = '隱藏';
+                } else {
+                    input.type = 'password';
+                    btn.textContent = '顯示';
+                }
+            });
+
+            // 綁定登入表單
+            document.getElementById('login-form').addEventListener('submit', handleLogin);
+
+            // 若本次分頁已有登入狀態，自動嘗試同步進入儀表板
+            const savedAuth = getSessionAuth();
+            if (savedUrl && savedAuth) {
+                document.getElementById('login-user').value = savedAuth.user;
+                enterDashboard(savedAuth.user);
+                syncFromGAS(savedAuth);
+            }
+        };
+
+        function updateGasStatusDot(url) {
+            const dot = document.getElementById('gas-status-dot');
+            if (url && url.includes('script.google.com')) {
+                dot.textContent = '● 已設定 GAS 網址';
+                dot.className = 'text-emerald-400';
+            } else {
+                dot.textContent = '● 尚未設定 GAS 網址';
+                dot.className = 'text-amber-400';
+            }
+        }
+
+        function getSessionAuth() {
+            try {
+                const raw = sessionStorage.getItem(SESSION_KEY_AUTH);
+                return raw ? JSON.parse(raw) : null;
+            } catch {
+                return null;
+            }
+        }
+
+        function toggleModal(id) {
+            document.getElementById(id).classList.toggle('hidden');
+        }
+
+        function saveSettings() {
+            const url = document.getElementById('sheet-url-input').value.trim();
+            localStorage.setItem(STORAGE_KEY_URL, url);
+            updateGasStatusDot(url);
+            toggleModal('settings-modal');
+            if (url) log('已更新 GAS 連線網址。', '#10b981');
+        }
+
+        function clearSettings() {
+            localStorage.removeItem(STORAGE_KEY_URL);
+            document.getElementById('sheet-url-input').value = '';
+            updateGasStatusDot('');
+            toggleModal('settings-modal');
+            log('已清除本機儲存的 GAS 網址。', '#f59e0b');
+        }
+
+        function showLoginError(msg) {
+            const errBox = document.getElementById('login-error');
+            const card = document.getElementById('login-card');
+            errBox.textContent = msg;
+            errBox.classList.remove('hidden');
+            card.classList.remove('shake');
+            void card.offsetWidth; // trigger reflow
+            card.classList.add('shake');
+        }
+
+        async function handleLogin(e) {
+            e.preventDefault();
+            const url = (localStorage.getItem(STORAGE_KEY_URL) || '').trim();
+            if (!url) {
+                toggleModal('settings-modal');
+                return showLoginError('請先點擊右下角「設定 GAS 網址」填入您的 /exec 網址。');
+            }
+
+            const user = document.getElementById('login-user').value.trim();
+            const pass = document.getElementById('login-pass').value;
+            const errBox = document.getElementById('login-error');
+            const submitBtn = document.getElementById('login-submit-btn');
+
+            errBox.classList.add('hidden');
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = '<span>⏳ 驗證與載入中...</span>';
+
+            try {
+                const startTime = performance.now();
+                const res = await fetchGAS(url, user, pass);
+                if (!res.ok) {
+                    throw new Error(res.error || '帳號或密碼錯誤');
+                }
+
+                // 驗證成功，暫存本次分頁登入狀態（關閉分頁自動清除）
+                sessionStorage.setItem(SESSION_KEY_AUTH, JSON.stringify({ user, pass }));
+                enterDashboard(user);
+
+                if (processData(res.csv.replace(/#N\/A/g, "0"))) {
+                    updateUI();
+                    const elapsed = ((performance.now() - startTime) / 1000).toFixed(2);
+                    const nowStr = new Date().toLocaleTimeString();
+                    document.getElementById('last-sync-label').textContent = `最後同步：${nowStr}`;
+                    log(`✅ 驗證成功並完成同步！耗時 ${elapsed} 秒（共 ${assets.length} 筆）`, '#10b981');
+                } else {
+                    throw new Error('CSV 解析筆數為 0，請檢查工作表「01」內容');
+                }
+            } catch (err) {
+                showLoginError(err.message || '連線失敗，請檢查 GAS 網址與部署權限。');
+            } finally {
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = '<span>登入並載入資料</span>';
+            }
+        }
+
+        // 使用 text/plain 傳送 JSON，避免瀏覽器觸發 CORS Preflight (OPTIONS)
+        async function fetchGAS(url, user, pass) {
+            const response = await fetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                redirect: 'follow',
+                body: JSON.stringify({ user, pass })
+            });
+            if (!response.ok) {
+                throw new Error(`HTTP 錯誤 (${response.status})`);
+            }
+            const text = await response.text();
+            try {
+                return JSON.parse(text);
+            } catch {
+                throw new Error('回傳格式非 JSON，請確認已將 GAS 更新並部署為「新版本」。');
+            }
+        }
+
+        function enterDashboard(username) {
+            document.getElementById('login-overlay').classList.add('hidden');
+            document.getElementById('dashboard-app').classList.remove('hidden');
+            document.getElementById('session-user-label').textContent = `● 使用者：${username}`;
+            if (!typeChart || !topChart) initCharts();
+        }
+
+        function logout() {
+            sessionStorage.removeItem(SESSION_KEY_AUTH);
+            assets = [];
+            document.getElementById('asset-body').innerHTML = '';
+            document.getElementById('login-pass').value = '';
+            document.getElementById('login-error').classList.add('hidden');
+            document.getElementById('dashboard-app').classList.add('hidden');
+            document.getElementById('login-overlay').classList.remove('hidden');
+        }
+
+        async function syncFromGAS(authOverride) {
+            const url = (localStorage.getItem(STORAGE_KEY_URL) || '').trim();
+            const auth = authOverride || getSessionAuth();
+            if (!url || !auth) {
+                logout();
+                return;
+            }
+
+            const btn = document.getElementById('reload-btn');
+            btn.disabled = true;
+            btn.innerHTML = '<span>⏳</span> 同步中...';
+            const startTime = performance.now();
+            log('⚡ 重新呼叫 GAS 取得最新報價...', '#60a5fa');
+
+            try {
+                const res = await fetchGAS(url, auth.user, auth.pass);
+                if (!res.ok) {
+                    log(`❌ 驗證失效或錯誤：${res.error}`, '#f87171');
+                    if (res.error && res.error.includes('密碼')) logout();
+                    return;
+                }
+
+                if (processData(res.csv.replace(/#N\/A/g, "0"))) {
+                    updateUI();
+                    const elapsed = ((performance.now() - startTime) / 1000).toFixed(2);
+                    const nowStr = new Date().toLocaleTimeString();
+                    document.getElementById('last-sync-label').textContent = `最後同步：${nowStr}`;
+                    log(`✅ 雲端同步完成！耗時 ${elapsed} 秒（共 ${assets.length} 筆）`, '#10b981');
+                }
+            } catch (err) {
+                log(`❌ 同步失敗：${err.message}`, '#f87171');
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = '<span>⚡</span> 雲端同步';
+            }
+        }
+
+        function log(msg, color = "#94a3b8") {
+            const container = document.getElementById('debug-log');
+            const div = document.createElement('div');
+            div.style.color = color;
+            div.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+            container.appendChild(div);
+            container.scrollTop = container.scrollHeight;
+        }
+        function clearLog() { document.getElementById('debug-log').innerHTML = ''; }
+        const wrapLabel = (l) => l.length > 12 ? [l.slice(0, 12), l.slice(12)] : l;
+
+        function processData(text) {
+            try {
+                let lines = text.split('\n').filter(l => l.trim() && !l.includes(':---'));
+                let delimiter = lines[0].includes(',') ? ',' : '\t';
+                lines = lines.map(l => {
+                    let row = [];
+                    let inQuote = false;
+                    let current = '';
+                    for (let c of l) {
+                        if (c === '"') { inQuote = !inQuote; continue; }
+                        if (c === delimiter && !inQuote) { row.push(current.trim()); current = ''; }
+                        else current += c;
+                    }
+                    row.push(current.trim());
+                    return row;
+                });
+
+                const headers = lines[0].map(h => h.toLowerCase());
+                const findIdx = (ks, fallback) => {
+                    const found = headers.findIndex(h => ks.some(k => h.includes(k.toLowerCase())));
+                    return found !== -1 ? found : fallback;
+                };
+
+                const idx = {
+                    inst: findIdx(['銷售機構', '機構'], 0),
+                    cat: findIdx(['資產類別', '類別'], 1),
+                    id: findIdx(['證券代號', '代號'], 2),
+                    name: findIdx(['資產名稱', '名稱'], 3),
+                    curr: findIdx(['計價幣別', '幣別'], 4),
+                    qty: findIdx(['持有數量', '數量'], 5),
+                    cost: findIdx(['原始成本', '成本'], 6),
+                    rate: findIdx(['匯率'], 7),
+                    price: findIdx(['即時市價', '市價'], 8)
+                };
+
+                assets = lines.slice(1).filter(row => row[idx.name]).map(row => {
+                    const inst = row[idx.inst] || "";
+                    const cat = row[idx.cat] || "";
+                    const isFund = (cat.includes('基金') || inst.includes('投信') || inst.includes('投顧') || inst.includes('鉅亨'));
+
+                    let rawPrice = (row[idx.price] || "").replace(/,/g, '');
+                    let parsedPrice = parseFloat(rawPrice);
+                    if (isNaN(parsedPrice) || rawPrice.includes("#N/A") || rawPrice.includes("手動")) parsedPrice = 0;
+
+                    return {
+                        inst,
+                        cat,
+                        id: (row[idx.id] || "").trim(),
+                        name: (row[idx.name] || "").trim(),
+                        qty: parseFloat((row[idx.qty] || "0").replace(/,/g, '')) || 0,
+                        cost: parseFloat((row[idx.cost] || "0").replace(/,/g, '')) || 0,
+                        sheetPrice: parsedPrice,
+                        curr: row[idx.curr] || "台幣",
+                        rate: parseFloat((row[idx.rate] || "1").replace(/,/g, '')) || ((row[idx.curr] || "").includes('美元') ? 32 : 1),
+                        isFund
+                    };
+                });
+                return assets.length > 0;
+            } catch (e) {
+                log("解析失敗: " + e.message, "#f87171");
+                return false;
+            }
+        }
+
+        function exportToCSV() {
+            if (assets.length === 0) return alert("目前沒有可匯出的資料");
+            let csvContent = "\uFEFF銷售機構,資產類別,證券代號,資產名稱,計價幣別,持有數量,原始成本,匯率,即時市價,總市值(台幣),報酬率\n";
+            assets.forEach(a => {
+                const price = a.sheetPrice > 0 ? a.sheetPrice : a.cost;
+                const val = price * a.qty * a.rate;
+                const profitRate = a.cost > 0 ? ((price - a.cost) / a.cost * 100).toFixed(2) + "%" : "N/A";
+                csvContent += `${a.inst},${a.cat},${a.id},"${a.name}",${a.curr},${a.qty},${a.cost},${a.rate},${price},${Math.round(val)},${profitRate}\n`;
+            });
+            const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.setAttribute("href", url);
+            link.setAttribute("download", `asset_export_${new Date().toISOString().slice(0, 10)}.csv`);
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            log("已匯出最新資產與報酬率清單 CSV。", "#6366f1");
+        }
+
+        function updateUI() {
+            if (assets.length === 0) return;
+
+            let totalVal = 0, totalCost = 0, twStocks = 0, usStocks = 0, funds = 0, fundCount = 0, missingCount = 0;
+            const tbody = document.getElementById('asset-body');
+            tbody.innerHTML = '';
+
+            const processed = assets.map(a => {
+                const price = a.sheetPrice > 0 ? a.sheetPrice : 0;
+                const val = price * a.qty * a.rate;
+                const costVal = (a.cost > 0 ? a.cost : price) * a.qty * a.rate;
+
+                totalVal += val;
+                totalCost += costVal;
+
+                if (a.isFund) { funds += val; fundCount++; }
+                else if (a.cat.includes('美股')) usStocks += val;
+                else twStocks += val;
+
+                if (price === 0) missingCount++;
+                const profitRate = a.cost > 0 ? (price - a.cost) / a.cost : null;
+
+                return { ...a, price, val, isMissing: price === 0, profitRate };
+            });
+
+            const totalProfit = totalVal - totalCost;
+            const totalRoiPct = totalCost > 0 ? (totalProfit / totalCost) * 100 : 0;
+
+            document.getElementById('total-val').textContent = `NT$ ${Math.round(totalVal).toLocaleString()}`;
+            document.getElementById('total-pct').textContent = `共 ${assets.length} 檔標的`;
+            document.getElementById('total-cost').textContent = `NT$ ${Math.round(totalCost).toLocaleString()}`;
+
+            const profitEl = document.getElementById('total-profit-amt');
+            profitEl.textContent = `${totalProfit >= 0 ? '+' : ''}NT$ ${Math.round(totalProfit).toLocaleString()}`;
+            profitEl.className = `text-xs mt-1 font-bold ${totalProfit >= 0 ? 'text-emerald-400' : 'text-red-400'}`;
+
+            document.getElementById('stock-val').textContent = `NT$ ${Math.round(twStocks + usStocks).toLocaleString()}`;
+            document.getElementById('stock-sub').textContent = `台股 ${Math.round(twStocks / 10000).toLocaleString()}萬 / 美股 ${Math.round(usStocks / 10000).toLocaleString()}萬`;
+            document.getElementById('fund-val').textContent = `NT$ ${Math.round(funds).toLocaleString()}`;
+            document.getElementById('fund-sub').textContent = `${fundCount} 檔基金`;
+
+            const roiEl = document.getElementById('total-roi');
+            roiEl.textContent = `${totalRoiPct >= 0 ? '+' : ''}${totalRoiPct.toFixed(2)}%`;
+            roiEl.className = `text-xl md:text-2xl font-bold mt-2 ${totalRoiPct >= 0 ? 'text-emerald-400' : 'text-red-400'}`;
+            document.getElementById('data-health').textContent = `完整度 ${Math.round(((assets.length - missingCount) / assets.length) * 100)}%`;
+
+            processed.sort((a, b) => b.val - a.val).forEach(a => {
+                const tr = document.createElement('tr');
+                tr.className = `hover:bg-white/5 transition-all ${a.isMissing ? 'bg-red-500/10' : ''}`;
+
+                let profitText = "—", profitColor = "text-slate-500";
+                if (a.profitRate !== null && !a.isMissing) {
+                    const sign = a.profitRate > 0 ? '+' : '';
+                    profitText = `${sign}${(a.profitRate * 100).toFixed(2)}%`;
+                    profitColor = a.profitRate > 0 ? 'text-emerald-400' : (a.profitRate < 0 ? 'text-red-400' : 'text-slate-400');
+                }
+
+                const badgeClass = a.isFund
+                    ? 'bg-emerald-500/10 text-emerald-400'
+                    : (a.cat.includes('美股') ? 'bg-indigo-500/10 text-indigo-400' : 'bg-blue-500/10 text-blue-400');
+
+                tr.innerHTML = `
+                    <td class="p-4">
+                        <div class="font-bold text-slate-200 text-xs">${a.name} ${a.id ? `<span class="text-slate-500 font-normal">(${a.id})</span>` : ''}</div>
+                        <div class="text-[10px] text-slate-500">${a.inst} · ${a.curr}</div>
+                    </td>
+                    <td class="p-4 hidden md:table-cell">
+                        <span class="px-2 py-0.5 rounded text-[10px] font-bold ${badgeClass}">${a.cat}</span>
+                    </td>
+                    <td class="p-4 font-mono-data text-xs text-slate-400">${a.qty.toLocaleString()}</td>
+                    <td class="p-4 font-mono-data text-xs text-slate-400">
+                        ${a.cost > 0 ? a.cost.toLocaleString() : '—'} /
+                        <span class="text-blue-400 font-bold">${a.price.toLocaleString()}</span>
+                    </td>
+                    <td class="p-4 text-right font-mono-data font-bold text-xs text-white">NT$ ${Math.round(a.val).toLocaleString()}</td>
+                    <td class="p-4 text-right font-mono-data font-bold text-xs ${profitColor}">${profitText}</td>`;
+                tbody.appendChild(tr);
+            });
+
+            typeChart.data.datasets[0].data = [twStocks, usStocks, funds];
+            typeChart.update();
+
+            const top5 = processed.slice(0, 5);
+            topChart.data.labels = top5.map(a => wrapLabel(a.name));
+            topChart.data.datasets[0].data = top5.map(a => a.val);
+            topChart.update();
+        }
+
+        function initCharts() {
+            const c1 = document.getElementById('typeChart').getContext('2d');
+            typeChart = new Chart(c1, {
+                type: 'doughnut',
+                data: {
+                    labels: ['台股/ETF', '美股/ETF', '共同基金'],
+                    datasets: [{ data: [0, 0, 0], backgroundColor: ['#3b82f6', '#818cf8', '#10b981'], borderWidth: 0 }]
+                },
+                options: { maintainAspectRatio: false, cutout: '78%', plugins: { legend: { position: 'bottom', labels: { color: '#94a3b8', font: { size: 11 } } } } }
+            });
+
+            const c2 = document.getElementById('topChart').getContext('2d');
+            topChart = new Chart(c2, {
+                type: 'bar',
+                data: { labels: [], datasets: [{ data: [], backgroundColor: '#6366f1', borderRadius: 6 }] },
+                options: { indexAxis: 'y', maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { display: false }, y: { ticks: { color: '#94a3b8', font: { size: 11 } }, grid: { display: false } } } }
+            });
+        }
+    </script>
+</body>
+</html>
